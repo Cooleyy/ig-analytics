@@ -32,6 +32,8 @@ uv sync
 uv run ig-analytics summary
 
 # 4. Build all charts at once (writes self-contained HTML under ./charts/)
+#    Existing *.html in that folder move to charts/old/<timestamp>/ first so only
+#    the fresh run sits at the top level (see --no-archive to skip moving).
 uv run ig-analytics charts --out charts
 
 # Or individual charts:

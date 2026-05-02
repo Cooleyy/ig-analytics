@@ -3,7 +3,7 @@
 Available commands:
     summary         - print headline metrics + top holdings
     refresh-prices  - pre-warm the price cache for current holdings
-    charts          - write all Plotly HTML charts to a directory (one load)
+    charts          - write all Plotly HTML charts (archives prior *.html under old/)
     account-chart   - render the account value HTML chart
     holdings-chart  - render the current holdings treemap
     pnl-chart       - render the unrealized P&L bar chart
@@ -12,6 +12,7 @@ Available commands:
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -140,6 +141,25 @@ def _save_html(fig, path: Path) -> Path:
     return path
 
 
+def _archive_prior_chart_html(output_dir: Path) -> Path | None:
+    """Move every *.html sitting directly under output_dir into old/<timestamp>.
+
+    Leaves subfolders alone (except that archived files land under output_dir/old).
+    This clears stale names from older CLI defaults (holdings.html, etc.) so only
+    the freshly written bundle files remain at the top level.
+    """
+    output_dir.mkdir(parents=True, exist_ok=True)
+    prior = sorted(output_dir.glob("*.html"))
+    if not prior:
+        return None
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%SZ")
+    dest_dir = output_dir / "old" / stamp
+    dest_dir.mkdir(parents=True, exist_ok=False)
+    for src in prior:
+        shutil.move(str(src), str(dest_dir / src.name))
+    return dest_dir
+
+
 @app.command("charts")
 def charts_bundle(
     out: Path = typer.Option(
@@ -153,13 +173,26 @@ def charts_bundle(
         "--holdings-area/--no-holdings-area",
         help="Also write holdings_stacked.html (stacked area over time)",
     ),
+    archive: bool = typer.Option(
+        True,
+        "--archive/--no-archive",
+        help="Before writing, move existing top-level *.html here to old/<timestamp>/",
+    ),
 ) -> None:
     """Write every chart as HTML: account value, holdings (treemap), P&L, cashflow.
 
     Parses CSVs and runs valuation once, then builds all figures — faster than
     calling each *-chart command separately.
+
+    By default any *.html already in --out is moved under old/<utc-timestamp>/ so the
+    only files at the chart root are the new run (avoids orphaned older filenames).
     """
     out = out.resolve()
+    if archive:
+        moved_to = _archive_prior_chart_html(out)
+        if moved_to:
+            n = len(list(moved_to.iterdir()))
+            console.print(f"Archived [bold]{n}[/bold] prior HTML file(s) → [bold]{moved_to}[/bold]")
     tx, tr, val = _load()
     written: list[Path] = []
     written.append(_save_html(account_value_chart(val, transactions=tx), out / "account_value.html"))
