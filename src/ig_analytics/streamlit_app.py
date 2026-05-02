@@ -21,7 +21,7 @@ from ig_analytics.charts.builders import (
     cashflow_chart,
     holdings_over_time_chart,
     holdings_treemap,
-    pnl_per_ticker_chart,
+    lifetime_pnl_bar_chart,
 )
 from ig_analytics.parsers.trades import parse_trades
 from ig_analytics.parsers.transactions import parse_transactions
@@ -140,7 +140,7 @@ with tab_holdings:
     )
 
 with tab_pnl:
-    st.plotly_chart(pnl_per_ticker_chart(tr, val), use_container_width=True)
+    st.plotly_chart(lifetime_pnl_bar_chart(tr, val), use_container_width=True)
     st.subheader("Lifetime P&L (FIFO, GBP — all instruments)")
     st.caption(
         "Realised includes gains/losses on partial exits. Unrealised marks the remaining "

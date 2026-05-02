@@ -6,7 +6,7 @@ Available commands:
     charts          - write all Plotly HTML charts (archives prior *.html under old/)
     account-chart   - render the account value HTML chart
     holdings-chart  - render the current holdings treemap
-    pnl-chart       - render the unrealized P&L bar chart
+    pnl-chart       - render the lifetime FIFO P&L bar chart (with total row)
     cashflow-chart  - render the monthly cashflow chart
     dashboard       - launch the Streamlit dashboard
 """
@@ -34,7 +34,7 @@ from ig_analytics.charts.builders import (
     cashflow_chart,
     holdings_over_time_chart,
     holdings_treemap,
-    pnl_per_ticker_chart,
+    lifetime_pnl_bar_chart,
 )
 from ig_analytics.parsers.trades import parse_trades
 from ig_analytics.parsers.transactions import parse_transactions
@@ -221,7 +221,7 @@ def charts_bundle(
     written.append(_save_html(holdings_treemap(val), out / "holdings_treemap.html"))
     if include_holdings_area:
         written.append(_save_html(holdings_over_time_chart(val), out / "holdings_stacked.html"))
-    written.append(_save_html(pnl_per_ticker_chart(tr, val), out / "pnl.html"))
+    written.append(_save_html(lifetime_pnl_bar_chart(tr, val), out / "pnl.html"))
     written.append(_save_html(cashflow_chart(tx), out / "cashflow.html"))
     console.print(f"Wrote [bold]{len(written)}[/bold] files under [bold]{out}[/bold]:")
     for p in written:
@@ -255,9 +255,9 @@ def holdings_chart(
 def pnl_chart(
     output: Path = typer.Option(Path("pnl.html"), help="Output HTML path"),
 ) -> None:
-    """Build the unrealized P&L per holding chart."""
+    """Build the lifetime FIFO P&L chart (per ticker plus total roll-up row)."""
     tx, tr, val = _load()
-    fig = pnl_per_ticker_chart(tr, val)
+    fig = lifetime_pnl_bar_chart(tr, val)
     out = _save_html(fig, output)
     console.print(f"Wrote [bold]{out.resolve()}[/bold]")
 

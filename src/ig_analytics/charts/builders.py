@@ -8,7 +8,7 @@ from __future__ import annotations
 import pandas as pd
 import plotly.graph_objects as go
 
-from ig_analytics.analysis.metrics import unrealized_pnl_per_ticker
+from ig_analytics.analysis.metrics import lifetime_pnl_by_ticker, unrealized_pnl_per_ticker
 from ig_analytics.portfolio.cash_ledger import build_cash_ledger
 from ig_analytics.portfolio.valuation import ValuationResult
 
@@ -180,6 +180,73 @@ def pnl_per_ticker_chart(trades: pd.DataFrame, valuation: ValuationResult) -> go
         xaxis_title="Unrealized P&L (GBP)",
         yaxis_title="Ticker",
         template=_PLOTLY_TEMPLATE,
+    )
+    return fig
+
+
+def lifetime_pnl_bar_chart(trades: pd.DataFrame, valuation: ValuationResult) -> go.Figure:
+    """Horizontal bars: lifetime FIFO total P&L (GBP) per instrument plus a TOTAL row at bottom.
+
+    Mirrors the Lifetime P&L table: realised + unrealised from shared FIFO logic.
+    The bottom bar sums ``total_gbp`` across all instruments (unpriced stubs use
+    realised-only totals where unrealised is not defined).
+    """
+    df = lifetime_pnl_by_ticker(trades, valuation)
+    if df.empty:
+        return go.Figure().update_layout(title="No trade data", template=_PLOTLY_TEMPLATE)
+
+    plot_df = df.sort_values("total_gbp", ascending=True).reset_index(drop=True)
+    grand_total = float(plot_df["total_gbp"].sum())
+    realised_sum = float(plot_df["realized_gbp"].sum())
+    unreal_sum = plot_df["unrealized_gbp"].sum(skipna=True)
+    unreal_sum_s = (
+        _format_gbp(unreal_sum) if not pd.isna(unreal_sum) else "—"
+    )
+
+    ys = [*plot_df["yahoo"].astype(str).tolist(), "TOTAL"]
+    xs = [*plot_df["total_gbp"].astype(float).tolist(), grand_total]
+    colors = ["#16A34A" if v >= 0 else "#DC2626" for v in plot_df["total_gbp"]]
+    colors.append("#16A34A" if grand_total >= 0 else "#DC2626")
+
+    unreal_disp = [
+        (_format_gbp(u) if pd.notna(u) else "—") for u in plot_df["unrealized_gbp"]
+    ]
+
+    reals = [*plot_df["realized_gbp"].astype(float).tolist(), realised_sum]
+
+    unreal_disp_extended = [*unreal_disp, unreal_sum_s]
+
+    text = [*[_format_gbp(v) for v in plot_df["total_gbp"]], _format_gbp(grand_total)]
+
+    fig = go.Figure(
+        go.Bar(
+            x=xs,
+            y=ys,
+            orientation="h",
+            marker={"color": colors},
+            text=text,
+            textposition="outside",
+            cliponaxis=False,
+            hovertemplate=(
+                "<b>%{y}</b><br>"
+                "Lifetime total (FIFO): %{x:,.2f}<br>"
+                "Realised: %{customdata[0]:,.2f}<br>"
+                "Unrealised: %{customdata[1]}<extra></extra>"
+            ),
+            customdata=list(zip(reals, unreal_disp_extended, strict=True)),
+        )
+    )
+
+    fig.update_layout(
+        title="Lifetime P&L (FIFO) per instrument (plus total row)",
+        xaxis_title="Lifetime total GBP (realised + unrealised)",
+        yaxis_title="Ticker",
+        template=_PLOTLY_TEMPLATE,
+        yaxis={
+            "automargin": True,
+            "categoryarray": ys,
+            "categoryorder": "array",
+        },
     )
     return fig
 
