@@ -39,6 +39,5 @@ htmlcov/
 # Streamlit
 .streamlit/secrets.toml
 
-# Scratch
-scripts/
+# Logs
 *.log
