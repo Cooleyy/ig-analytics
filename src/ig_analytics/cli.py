@@ -1,0 +1,197 @@
+"""Typer CLI for ig-analytics.
+
+Available commands:
+    summary         - print headline metrics + top holdings
+    refresh-prices  - pre-warm the price cache for current holdings
+    account-chart   - render the account value HTML chart
+    holdings-chart  - render the current holdings treemap
+    pnl-chart       - render the unrealized P&L bar chart
+    cashflow-chart  - render the monthly cashflow chart
+    dashboard       - launch the Streamlit dashboard
+"""
+from __future__ import annotations
+
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from ig_analytics import config
+from ig_analytics.analysis.metrics import (
+    cashflow_summary,
+    portfolio_returns,
+    realized_pnl_per_ticker,
+    unrealized_pnl_per_ticker,
+)
+from ig_analytics.charts.builders import (
+    account_value_chart,
+    cashflow_chart,
+    holdings_over_time_chart,
+    holdings_treemap,
+    pnl_per_ticker_chart,
+)
+from ig_analytics.parsers.trades import parse_trades
+from ig_analytics.parsers.transactions import parse_transactions
+from ig_analytics.portfolio.symbols import resolve as resolve_symbol
+from ig_analytics.portfolio.valuation import value_over_time
+from ig_analytics.prices.cached import CachedPriceProvider
+from ig_analytics.prices.yfinance_provider import YFinanceProvider
+
+app = typer.Typer(help="Analyse IG.com share-dealing CSV exports.")
+console = Console()
+
+
+def _load() -> tuple:
+    """Parse both CSVs and run the daily valuation."""
+    tx = parse_transactions()
+    tr = parse_trades()
+    val = value_over_time(tx, tr, freq="1d")
+    return tx, tr, val
+
+
+@app.command()
+def summary() -> None:
+    """Print headline metrics + top holdings."""
+    tx, tr, val = _load()
+
+    cf = cashflow_summary(tx)
+    ret = portfolio_returns(tx, tr, val)
+
+    console.rule("[bold]Account summary[/bold]")
+    table = Table(show_header=False, box=None, padding=(0, 1))
+    table.add_column("metric", style="dim")
+    table.add_column("value", justify="right")
+    table.add_row("Current value (today)", f"£{ret.current_value:,.2f}")
+    table.add_row("Net deposits", f"£{ret.deposits_in:,.2f}")
+    table.add_row("Total P&L", f"£{ret.total_pnl:,.2f} ({ret.total_pnl_pct:+.1%})")
+    table.add_row("  Realized", f"£{ret.realized_pnl_gbp:,.2f}")
+    table.add_row("  Unrealized", f"£{ret.unrealized_pnl_gbp:,.2f}")
+    table.add_row("Dividends collected", f"£{cf.dividends:,.2f}")
+    table.add_row("Interest collected", f"£{cf.interest:,.2f}")
+    table.add_row("Commissions paid", f"£{-cf.commissions:,.2f}")
+    table.add_row("Taxes (SDRT/PTM/Sec31)", f"£{-cf.taxes:,.2f}")
+    table.add_row("Custody fees", f"£{-cf.custody_fees:,.2f}")
+    console.print(table)
+
+    holdings = unrealized_pnl_per_ticker(tr, val)
+    if holdings.empty:
+        return
+
+    console.rule("[bold]Current holdings[/bold]")
+    htbl = Table()
+    htbl.add_column("ticker")
+    htbl.add_column("qty", justify="right")
+    htbl.add_column("market value", justify="right")
+    htbl.add_column("cost basis", justify="right")
+    htbl.add_column("unrealized P&L", justify="right")
+    for _, row in holdings.iterrows():
+        pnl_str = f"£{row.unrealized_pnl_gbp:,.0f} ({row.unrealized_pnl_pct:+.1%})"
+        style = "green" if row.unrealized_pnl_gbp >= 0 else "red"
+        htbl.add_row(
+            row.yahoo,
+            f"{row.quantity:,.0f}",
+            f"£{row.market_value_gbp:,.0f}",
+            f"£{row.cost_basis_gbp:,.0f}",
+            f"[{style}]{pnl_str}[/{style}]",
+        )
+    console.print(htbl)
+
+    realized = realized_pnl_per_ticker(tr)
+    closed = realized[realized["total_buy_qty"] == realized["total_sell_qty"]]
+    if not closed.empty:
+        console.rule("[bold]Closed positions (realized P&L)[/bold]")
+        ctbl = Table()
+        ctbl.add_column("market name")
+        ctbl.add_column("realized P&L", justify="right")
+        for _, row in closed.iterrows():
+            style = "green" if row.total_realized_gbp >= 0 else "red"
+            ctbl.add_row(
+                row.market_name,
+                f"[{style}]£{row.total_realized_gbp:,.2f}[/{style}]",
+            )
+        console.print(ctbl)
+
+
+@app.command("refresh-prices")
+def refresh_prices(
+    days: int = typer.Option(60, help="Window to refresh (days back from today)"),
+) -> None:
+    """Pre-warm the price cache for tickers currently held."""
+    tx, tr, val = _load()
+    end = datetime.now(UTC)
+    start = end - timedelta(days=days)
+    provider = CachedPriceProvider(YFinanceProvider())
+
+    needed = sorted({sym.yahoo for sym in (resolve_symbol(m) for m in tr["market_name"].unique()) if sym.yahoo})
+    console.print(f"Refreshing {len(needed)} tickers, daily, last {days} days...")
+    for ticker in needed:
+        df = provider.get_history(ticker, start, end, freq="1d")
+        last_close = df["close"].iloc[-1] if not df.empty else float("nan")
+        console.print(f"  {ticker:<10} {len(df):>4} bars  last={last_close:,.4f}")
+
+
+def _save_html(fig, path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.write_html(str(path), include_plotlyjs="cdn")
+    return path
+
+
+@app.command("account-chart")
+def account_chart(
+    output: Path = typer.Option(Path("account_value.html"), help="Output HTML path"),
+) -> None:
+    """Build the account-value-over-time chart."""
+    tx, tr, val = _load()
+    fig = account_value_chart(val, transactions=tx)
+    out = _save_html(fig, output)
+    console.print(f"Wrote [bold]{out.resolve()}[/bold]")
+
+
+@app.command("holdings-chart")
+def holdings_chart(
+    output: Path = typer.Option(Path("holdings.html"), help="Output HTML path"),
+    over_time: bool = typer.Option(False, help="Show stacked area over time instead of treemap"),
+) -> None:
+    """Build the current-holdings chart."""
+    tx, tr, val = _load()
+    fig = holdings_over_time_chart(val) if over_time else holdings_treemap(val)
+    out = _save_html(fig, output)
+    console.print(f"Wrote [bold]{out.resolve()}[/bold]")
+
+
+@app.command("pnl-chart")
+def pnl_chart(
+    output: Path = typer.Option(Path("pnl.html"), help="Output HTML path"),
+) -> None:
+    """Build the unrealized P&L per holding chart."""
+    tx, tr, val = _load()
+    fig = pnl_per_ticker_chart(tr, val)
+    out = _save_html(fig, output)
+    console.print(f"Wrote [bold]{out.resolve()}[/bold]")
+
+
+@app.command("cashflow-chart")
+def cashflow_chart_cmd(
+    output: Path = typer.Option(Path("cashflow.html"), help="Output HTML path"),
+) -> None:
+    """Build the monthly cashflow chart."""
+    tx, _, _ = _load()
+    fig = cashflow_chart(tx)
+    out = _save_html(fig, output)
+    console.print(f"Wrote [bold]{out.resolve()}[/bold]")
+
+
+@app.command()
+def dashboard() -> None:
+    """Launch the Streamlit dashboard in a new browser tab."""
+    app_path = Path(__file__).parent / "streamlit_app.py"
+    cmd = ["streamlit", "run", str(app_path)]
+    console.print(f"Launching: [bold]{' '.join(cmd)}[/bold]")
+    subprocess.run(cmd, check=False, cwd=config.REPO_ROOT)
+
+
+if __name__ == "__main__":
+    app()
