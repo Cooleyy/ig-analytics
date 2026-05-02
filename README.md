@@ -97,3 +97,9 @@ src/ig_analytics/
   this and normalises to whole GBP.
 - yfinance is used with `auto_adjust=False` so prices match IG's market value.
   Dividends are captured separately in the cash ledger to avoid double-counting.
+- **FIFO P&L (CLI summary + dashboard “Lifetime P&L”)** merges all IG fills that
+  map to the same Yahoo ticker chronologically (`cost_proceeds_gbp` per share cost),
+  including across multiple IG `market_name` lines (24h vs all-sessions duplicates).
+  **Dividends, interest, and transfers are not included** — they remain in monthly
+  cashflow. `total_pct` uses cumulative abs buy notionals as the denominator for
+  that bucket.

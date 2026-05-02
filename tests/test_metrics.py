@@ -26,7 +26,7 @@ def test_realized_pnl_for_closed_corsair_round_trip():
     """Corsair: BUY 325 @ -£3,622.77; SELL 325 -> +£2,698.14 -> realized -£924.63."""
     tr = parse_trades()
     realized = realized_pnl_per_ticker(tr)
-    corsair = realized[realized["market_name"] == "Corsair Gaming Inc"].iloc[0]
+    corsair = realized[realized["yahoo"] == "CRSR"].iloc[0]
     assert corsair["total_buy_qty"] == 325
     assert corsair["total_sell_qty"] == 325
     assert corsair["total_realized_gbp"] == pytest.approx(-924.63, abs=0.01)
@@ -36,7 +36,7 @@ def test_realized_pnl_for_easyjet():
     """easyJet had several round-trip trades; lifetime realized P&L is ~ -£2,324.71."""
     tr = parse_trades()
     realized = realized_pnl_per_ticker(tr)
-    ezj = realized[realized["market_name"] == "easyJet PLC"].iloc[0]
+    ezj = realized[realized["yahoo"] == "EZJ.L"].iloc[0]
     # Should be fully closed
     assert ezj["total_buy_qty"] == ezj["total_sell_qty"]
     # Realized P&L should be reasonably negative (per CLI summary)

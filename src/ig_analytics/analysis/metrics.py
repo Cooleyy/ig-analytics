@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from ig_analytics.analysis.fifo import fifo_states_from_trades, gross_buy_notional_abs_gbp
 from ig_analytics.portfolio.valuation import ValuationResult
 
 
@@ -54,133 +55,86 @@ def cashflow_summary(transactions: pd.DataFrame) -> CashflowSummary:
 class PortfolioReturns:
     """Headline P&L figures."""
 
-    deposits_in: float            # net new money put in (deposits - withdrawals)
-    current_value: float          # today's total account value in GBP
-    total_pnl: float              # current_value - deposits_in
-    total_pnl_pct: float          # total_pnl / deposits_in
-    realized_pnl_gbp: float       # sum of trade.cost_proceeds_gbp for closed positions
-    unrealized_pnl_gbp: float     # current holdings value - cost basis of remaining shares
+    deposits_in: float             # net new money put in (deposits - withdrawals)
+    current_value: float           # today's total account value in GBP
+    total_pnl: float               # current_value - deposits_in
+    total_pnl_pct: float           # total_pnl / deposits_in
+    realized_pnl_gbp: float        # sum of FIFO realised across fungible buckets
+    unrealized_pnl_gbp: float      # current holdings value - FIFO cost basis of remaining shares
 
 
 def realized_pnl_per_ticker(trades: pd.DataFrame) -> pd.DataFrame:
-    """Per-ticker realized P&L (GBP) using FIFO matching.
+    """Per-Yahoo-ticker FIFO realised P&L (GBP).
 
-    Uses `cost_proceeds_gbp` from each trade fill; sells contribute proceeds,
-    buys contribute negative cost. Only fully or partially closed positions
-    contribute to realized P&L; unrealized portion is handled separately.
+    All IG ``market_name`` lines that resolve to the same Yahoo symbol share one
+    FIFO book (chronological). Rights / instruments without a Yahoo price map are
+    listed under synthetic keys.
 
-    Returns DataFrame [market_name, total_realized_gbp, fills, total_buy_qty, total_sell_qty].
+    Returns DataFrame
+    ``[yahoo_display, market_names, total_realized_gbp, fills, total_buy_qty, total_sell_qty]``.
     """
-    if trades.empty:
+
+    states = fifo_states_from_trades(trades)
+    if not states:
         return pd.DataFrame(
-            columns=["market_name", "total_realized_gbp", "fills", "total_buy_qty", "total_sell_qty"]
+            columns=[
+                "yahoo",
+                "market_names",
+                "total_realized_gbp",
+                "fills",
+                "total_buy_qty",
+                "total_sell_qty",
+            ]
         )
 
-    out_rows = []
-    for market, group in trades.sort_values("timestamp").groupby("market_name"):
-        # FIFO lot tracking: list of [qty_remaining, gbp_cost_per_share]
-        lots: list[list[float]] = []
-        realized = 0.0
-        total_buy = 0
-        total_sell = 0
-        for _, t in group.iterrows():
-            qty = int(t["quantity"])
-            gbp = float(t["cost_proceeds_gbp"])
-            if qty > 0:
-                # buy: cost is negative; gbp_per_share = -gbp/qty
-                lots.append([float(qty), -gbp / qty])
-                total_buy += qty
-            elif qty < 0:
-                # sell: proceeds positive; sell against the front of FIFO lots
-                remaining = -qty
-                proceeds_per_share = gbp / remaining if remaining else 0.0
-                while remaining > 0 and lots:
-                    lot_qty, lot_cost = lots[0]
-                    take = min(lot_qty, remaining)
-                    realized += take * (proceeds_per_share - lot_cost)
-                    lot_qty -= take
-                    remaining -= take
-                    if lot_qty <= 1e-9:
-                        lots.pop(0)
-                    else:
-                        lots[0][0] = lot_qty
-                if remaining > 0:
-                    # short sale (no prior lot); treat realized as the proceeds with zero basis.
-                    realized += remaining * proceeds_per_share
-                total_sell += -qty
-        out_rows.append(
+    rows = []
+    for st in states.values():
+        y_disp = st.yahoo if st.yahoo else "(unpriced)"
+        rows.append(
             {
-                "market_name": market,
-                "total_realized_gbp": realized,
-                "fills": len(group),
-                "total_buy_qty": total_buy,
-                "total_sell_qty": total_sell,
+                "yahoo": y_disp,
+                "market_names": "; ".join(sorted(st.market_names)),
+                "total_realized_gbp": st.realized_gbp,
+                "fills": st.fill_count,
+                "total_buy_qty": st.total_buy_qty,
+                "total_sell_qty": st.total_sell_qty,
+                "fifo_key": st.fifo_key,
+                "yahoo_raw": st.yahoo,
             }
         )
-    return (
-        pd.DataFrame(out_rows)
-        .sort_values("total_realized_gbp", ascending=False)
-        .reset_index(drop=True)
-    )
+    df = pd.DataFrame(rows).sort_values("total_realized_gbp", ascending=False).reset_index(drop=True)
+    return df
 
 
 def unrealized_pnl_per_ticker(
     trades: pd.DataFrame, valuation: ValuationResult
 ) -> pd.DataFrame:
-    """Per-ticker unrealized P&L = current GBP value - GBP cost of remaining shares.
+    """Per-Yahoo-ticker unrealized P&L = current GBP value minus FIFO remaining cost."""
 
-    Cost basis of remaining shares is computed FIFO. Returns DataFrame indexed
-    by yahoo ticker with columns [quantity, market_value_gbp, cost_basis_gbp,
-    unrealized_pnl_gbp, unrealized_pnl_pct].
-    """
-    if trades.empty or valuation.quantity.empty:
+    states = fifo_states_from_trades(trades)
+    if not states or valuation.holdings_gbp.empty:
         return pd.DataFrame(
             columns=["yahoo", "quantity", "market_value_gbp", "cost_basis_gbp",
                      "unrealized_pnl_gbp", "unrealized_pnl_pct"]
         )
 
-    # Resolve trades to yahoo tickers
-    from ig_analytics.portfolio.symbols import resolve as resolve_symbol
-
-    rows = []
     last_holdings = valuation.holdings_gbp.iloc[-1]
     last_qty = valuation.quantity.iloc[-1]
 
-    yahoo_per_market = {m: resolve_symbol(m).yahoo for m in trades["market_name"].unique()}
-    trades_by_yahoo = trades.assign(
-        yahoo=trades["market_name"].map(yahoo_per_market)
-    )
-
-    for ticker, group in trades_by_yahoo.dropna(subset=["yahoo"]).groupby("yahoo"):
-        lots: list[list[float]] = []
-        for _, t in group.sort_values("timestamp").iterrows():
-            qty = int(t["quantity"])
-            gbp = float(t["cost_proceeds_gbp"])
-            if qty > 0:
-                lots.append([float(qty), -gbp / qty])
-            elif qty < 0:
-                remaining = -qty
-                while remaining > 0 and lots:
-                    lot_qty, _ = lots[0]
-                    take = min(lot_qty, remaining)
-                    lot_qty -= take
-                    remaining -= take
-                    if lot_qty <= 1e-9:
-                        lots.pop(0)
-                    else:
-                        lots[0][0] = lot_qty
-
-        remaining_qty = sum(q for q, _ in lots)
-        cost_basis = sum(q * c for q, c in lots)
-        if remaining_qty <= 0:
+    rows = []
+    for st in states.values():
+        if st.yahoo is None or st.open_qty < 1e-6:
             continue
-        market_value = float(last_holdings.get(ticker, 0.0))
+        yh = st.yahoo
+        cost_basis = st.cost_basis_open_gbp
+        market_value = float(last_holdings.get(yh, 0.0))
+        qty = float(last_qty.get(yh, st.open_qty))
         u_pnl = market_value - cost_basis
         u_pnl_pct = (u_pnl / cost_basis) if cost_basis else float("nan")
         rows.append(
             {
-                "yahoo": ticker,
-                "quantity": float(last_qty.get(ticker, 0)),
+                "yahoo": yh,
+                "quantity": qty,
                 "market_value_gbp": market_value,
                 "cost_basis_gbp": cost_basis,
                 "unrealized_pnl_gbp": u_pnl,
@@ -188,11 +142,106 @@ def unrealized_pnl_per_ticker(
             }
         )
 
+    if not rows:
+        return pd.DataFrame(
+            columns=["yahoo", "quantity", "market_value_gbp", "cost_basis_gbp",
+                     "unrealized_pnl_gbp", "unrealized_pnl_pct"]
+        )
+
     return (
         pd.DataFrame(rows)
         .sort_values("market_value_gbp", ascending=False)
         .reset_index(drop=True)
     )
+
+
+def lifetime_pnl_by_ticker(
+    trades: pd.DataFrame, valuation: ValuationResult | None = None
+) -> pd.DataFrame:
+    """All-time FIFO P&L per fungible ticker: realised + unrealised (open leg).
+
+    * ``realized_gbp`` — locking in sells (including partial exits).
+    * ``unrealized_gbp`` — mark-to-last-bar on remaining shares (needs ``valuation``).
+    * ``total_gbp`` — ``realized + unrealized``. Excludes dividends/interest booked in cash ledger.
+
+    Unpriced bucket rows (``yahoo=None``) have no mark-to-market; ``unrealized_gbp``
+    and ``total_pct`` are NaN and ``total_gbp`` equals realised only.
+    """
+    states = fifo_states_from_trades(trades)
+
+    last_holdings = pd.Series(dtype=float)
+    last_qty = pd.Series(dtype=float)
+    if valuation is not None and not valuation.holdings_gbp.empty:
+        last_holdings = valuation.holdings_gbp.iloc[-1]
+        last_qty = valuation.quantity.iloc[-1]
+
+    rows: list[dict] = []
+    for fk, st in states.items():
+        yh = st.yahoo
+        open_q = st.open_qty
+        mv = float(last_holdings[yh]) if yh is not None and yh in last_holdings.index else 0.0
+
+        qty_panel = (
+            float(last_qty[yh]) if yh is not None and yh in last_qty.index else float(open_q)
+        )
+        cost_open = st.cost_basis_open_gbp
+
+        if open_q < 1e-6:
+            unrealized = 0.0
+            mv_disp = 0.0
+        elif yh is None:
+            unrealized = float("nan")
+            mv_disp = 0.0
+        else:
+            unrealized = mv - cost_open
+            mv_disp = mv
+
+        realized = st.realized_gbp
+        total_g = realized if pd.isna(unrealized) else realized + unrealized
+
+        denom = gross_buy_notional_abs_gbp(trades, fk)
+        total_pct = total_g / denom if denom else float("nan")
+
+        y_disp = yh if yh else "(unpriced)"
+
+        rows.append(
+            {
+                "yahoo": y_disp,
+                "yahoo_raw": yh,
+                "fifo_key": fk,
+                "market_names": "; ".join(sorted(st.market_names)),
+                "fills": st.fill_count,
+                "total_buy_qty": st.total_buy_qty,
+                "total_sell_qty": st.total_sell_qty,
+                "open_qty": qty_panel if open_q >= 1e-6 else 0.0,
+                "realized_gbp": realized,
+                "market_value_gbp": mv_disp,
+                "cost_basis_open_gbp": cost_open if open_q >= 1e-6 else 0.0,
+                "unrealized_gbp": unrealized,
+                "total_gbp": total_g,
+                "total_pct": total_pct,
+            }
+        )
+
+    if not rows:
+        return pd.DataFrame(
+            columns=[
+                "yahoo",
+                "market_names",
+                "open_qty",
+                "realized_gbp",
+                "market_value_gbp",
+                "unrealized_gbp",
+                "total_gbp",
+                "total_pct",
+            ]
+        )
+
+    df = pd.DataFrame(rows)
+    df = df.assign(_abs_total=df["total_gbp"].abs()).sort_values(
+        "_abs_total", ascending=False
+    ).drop(columns="_abs_total").reset_index(drop=True)
+    return df
 
 
 def portfolio_returns(
@@ -207,7 +256,7 @@ def portfolio_returns(
     total_pnl = current_value - deposits_in
     pct = (total_pnl / deposits_in) if deposits_in else float("nan")
 
-    realized = float(realized_pnl_per_ticker(trades)["total_realized_gbp"].sum())
+    realized = sum(st.realized_gbp for st in fifo_states_from_trades(trades).values())
     u_df = unrealized_pnl_per_ticker(trades, valuation)
     unrealized = float(u_df["unrealized_pnl_gbp"].sum()) if not u_df.empty else 0.0
 

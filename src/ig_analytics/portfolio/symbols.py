@@ -14,8 +14,9 @@ Notes on individual instruments seen in the CSVs:
   - Corsair Gaming (CRSR) -> taken private Sep-2024 (post-trade in our data).
   - Ted Baker (TBK.L) -> acquired and delisted Oct-2022 (post-trade in our data).
   - Cineworld (CINE.L) -> delisted from LSE in Aug-2023 after Chapter 11.
-  - easyJet Rights -> ephemeral rights-issue instrument (Sep-Oct 2021); we
-    treat as having a zero-priced placeholder since position nets to zero.
+  - easyJet Rights -> ephemeral 2021 rights issue (`yahoo=None`); BUY/SELL fills
+    are merged into one FIFO bucket regardless of IG dash/spacing quirks — see
+    `analysis/fifo.py`).
 """
 from __future__ import annotations
 

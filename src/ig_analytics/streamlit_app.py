@@ -12,8 +12,8 @@ import streamlit as st
 
 from ig_analytics.analysis.metrics import (
     cashflow_summary,
+    lifetime_pnl_by_ticker,
     portfolio_returns,
-    realized_pnl_per_ticker,
     unrealized_pnl_per_ticker,
 )
 from ig_analytics.charts.builders import (
@@ -141,10 +141,42 @@ with tab_holdings:
 
 with tab_pnl:
     st.plotly_chart(pnl_per_ticker_chart(tr, val), use_container_width=True)
-    st.subheader("Realized P&L per market (FIFO)")
-    realized = realized_pnl_per_ticker(tr)
+    st.subheader("Lifetime P&L (FIFO, GBP — all instruments)")
+    st.caption(
+        "Realised includes gains/losses on partial exits. Unrealised marks the remaining "
+        "book. Dividends and interest appear under Cash flow, not here. "
+        "**(unpriced)** rows have no Yahoo symbol (often rights lines); unrealised cannot be valued here."
+    )
+    life = lifetime_pnl_by_ticker(tr, val)
+    life_display = life[
+        [
+            "yahoo",
+            "market_names",
+            "fills",
+            "total_buy_qty",
+            "total_sell_qty",
+            "open_qty",
+            "realized_gbp",
+            "cost_basis_open_gbp",
+            "market_value_gbp",
+            "unrealized_gbp",
+            "total_gbp",
+            "total_pct",
+        ]
+    ]
     st.dataframe(
-        realized.style.format({"total_realized_gbp": "£{:,.2f}"}),
+        life_display.style.format(
+            {
+                "open_qty": "{:,.0f}",
+                "realized_gbp": "£{:,.2f}",
+                "cost_basis_open_gbp": "£{:,.2f}",
+                "market_value_gbp": "£{:,.2f}",
+                "unrealized_gbp": "£{:,.2f}",
+                "total_gbp": "£{:,.2f}",
+                "total_pct": "{:+.1%}",
+            },
+            na_rep="—",
+        ),
         use_container_width=True,
         hide_index=True,
     )

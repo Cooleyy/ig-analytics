@@ -17,6 +17,7 @@ import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pandas as pd
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -24,8 +25,8 @@ from rich.table import Table
 from ig_analytics import config
 from ig_analytics.analysis.metrics import (
     cashflow_summary,
+    lifetime_pnl_by_ticker,
     portfolio_returns,
-    realized_pnl_per_ticker,
     unrealized_pnl_per_ticker,
 )
 from ig_analytics.charts.builders import (
@@ -79,42 +80,63 @@ def summary() -> None:
     console.print(table)
 
     holdings = unrealized_pnl_per_ticker(tr, val)
-    if holdings.empty:
-        return
-
-    console.rule("[bold]Current holdings[/bold]")
-    htbl = Table()
-    htbl.add_column("ticker")
-    htbl.add_column("qty", justify="right")
-    htbl.add_column("market value", justify="right")
-    htbl.add_column("cost basis", justify="right")
-    htbl.add_column("unrealized P&L", justify="right")
-    for _, row in holdings.iterrows():
-        pnl_str = f"£{row.unrealized_pnl_gbp:,.0f} ({row.unrealized_pnl_pct:+.1%})"
-        style = "green" if row.unrealized_pnl_gbp >= 0 else "red"
-        htbl.add_row(
-            row.yahoo,
-            f"{row.quantity:,.0f}",
-            f"£{row.market_value_gbp:,.0f}",
-            f"£{row.cost_basis_gbp:,.0f}",
-            f"[{style}]{pnl_str}[/{style}]",
-        )
-    console.print(htbl)
-
-    realized = realized_pnl_per_ticker(tr)
-    closed = realized[realized["total_buy_qty"] == realized["total_sell_qty"]]
-    if not closed.empty:
-        console.rule("[bold]Closed positions (realized P&L)[/bold]")
-        ctbl = Table()
-        ctbl.add_column("market name")
-        ctbl.add_column("realized P&L", justify="right")
-        for _, row in closed.iterrows():
-            style = "green" if row.total_realized_gbp >= 0 else "red"
-            ctbl.add_row(
-                row.market_name,
-                f"[{style}]£{row.total_realized_gbp:,.2f}[/{style}]",
+    if not holdings.empty:
+        console.rule("[bold]Current holdings[/bold]")
+        htbl = Table()
+        htbl.add_column("ticker")
+        htbl.add_column("qty", justify="right")
+        htbl.add_column("market value", justify="right")
+        htbl.add_column("cost basis", justify="right")
+        htbl.add_column("unrealized P&L", justify="right")
+        for _, row in holdings.iterrows():
+            pnl_str = f"£{row.unrealized_pnl_gbp:,.0f} ({row.unrealized_pnl_pct:+.1%})"
+            style = "green" if row.unrealized_pnl_gbp >= 0 else "red"
+            htbl.add_row(
+                row.yahoo,
+                f"{row.quantity:,.0f}",
+                f"£{row.market_value_gbp:,.0f}",
+                f"£{row.cost_basis_gbp:,.0f}",
+                f"[{style}]{pnl_str}[/{style}]",
             )
-        console.print(ctbl)
+        console.print(htbl)
+
+    console.rule("[bold]Lifetime P&L by instrument (FIFO, GBP)[/bold]")
+    console.print(
+        "[dim]Realised adds up partial exits; unrealised marks the open leg. "
+        "Dividends/interest excluded (see Cash flow tab). Sorted by magnitude of total. "
+        "(unpriced) = no Yahoo ticker (often rights placeholders); unrealised shown as dash.[/dim]"
+    )
+    life = lifetime_pnl_by_ticker(tr, val)
+    lt = Table(show_lines=False)
+    lt.add_column("ticker")
+    lt.add_column("IG name(s)")
+    lt.add_column("open", justify="right")
+    lt.add_column("realised", justify="right")
+    lt.add_column("unreal.", justify="right")
+    lt.add_column("total", justify="right")
+    lt.add_column("total %", justify="right")
+
+    def _ellipsis(s: str, width: int = 44) -> str:
+        s = str(s).replace("\n", " ")
+        return s if len(s) <= width else s[: width - 1] + "…"
+
+    for _, row in life.iterrows():
+        tt = row["total_gbp"]
+        sty = "green" if tt >= 0 else "red"
+        pct = row["total_pct"]
+        pct_s = "" if pd.isna(pct) else f"{pct:+.1%}"
+        u_raw = row["unrealized_gbp"]
+        u_str = "—" if pd.isna(u_raw) else f"£{u_raw:,.0f}"
+        lt.add_row(
+            str(row["yahoo"]),
+            _ellipsis(row["market_names"]),
+            f"{row['open_qty']:,.0f}",
+            f"£{row['realized_gbp']:,.0f}",
+            u_str,
+            f"[{sty}]£{row['total_gbp']:,.0f}[/{sty}]",
+            pct_s,
+        )
+    console.print(lt)
 
 
 @app.command("refresh-prices")
