@@ -1,0 +1,49 @@
+[project]
+name = "ig-analytics"
+version = "0.1.0"
+description = "Analyse IG.com share-dealing CSV exports: cash + position reconstruction, account value over time, P&L per holding, interactive Plotly charts."
+readme = "README.md"
+authors = [
+    { name = "Jason Cooley", email = "jcool841@yahoo.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "plotly>=6.0",
+    "pyarrow>=18",
+    "python-dateutil>=2.9",
+    "python-dotenv>=1.0",
+    "rich>=13",
+    "streamlit>=1.40",
+    "typer>=0.13",
+    "yfinance>=0.2.40",
+]
+
+[project.scripts]
+ig-analytics = "ig_analytics.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.11.8,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=6",
+    "ruff>=0.7",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+# B008: Typer requires call-in-default for Option/Argument
+# RUF059: tuple unpacking with unused fields is fine for the _load() helper
+ignore = ["E501", "B008", "RUF059"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

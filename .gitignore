@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+
+# uv / venv
+.venv/
+.uv/
+
+# Env / secrets
+.env
+.env.local
+
+# Personal IG CSV exports - contain account references, card-number suffixes,
+# and full trading history. Never commit to a remote.
+data/
+
+# Cache: historical market data (parquet) + yfinance internal sqlite caches
+cache/
+
+# Generated artefacts
+*.html
+!README.html
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Test / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+
+# Streamlit
+.streamlit/secrets.toml
+
+# Scratch
+scripts/
+*.log
