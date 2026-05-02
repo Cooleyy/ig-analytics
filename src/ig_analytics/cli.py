@@ -3,6 +3,7 @@
 Available commands:
     summary         - print headline metrics + top holdings
     refresh-prices  - pre-warm the price cache for current holdings
+    charts          - write all Plotly HTML charts to a directory (one load)
     account-chart   - render the account value HTML chart
     holdings-chart  - render the current holdings treemap
     pnl-chart       - render the unrealized P&L bar chart
@@ -137,6 +138,39 @@ def _save_html(fig, path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.write_html(str(path), include_plotlyjs="cdn")
     return path
+
+
+@app.command("charts")
+def charts_bundle(
+    out: Path = typer.Option(
+        Path("charts"),
+        "--out",
+        "-o",
+        help="Directory to write HTML files into (created if missing)",
+    ),
+    include_holdings_area: bool = typer.Option(
+        True,
+        "--holdings-area/--no-holdings-area",
+        help="Also write holdings_stacked.html (stacked area over time)",
+    ),
+) -> None:
+    """Write every chart as HTML: account value, holdings (treemap), P&L, cashflow.
+
+    Parses CSVs and runs valuation once, then builds all figures — faster than
+    calling each *-chart command separately.
+    """
+    out = out.resolve()
+    tx, tr, val = _load()
+    written: list[Path] = []
+    written.append(_save_html(account_value_chart(val, transactions=tx), out / "account_value.html"))
+    written.append(_save_html(holdings_treemap(val), out / "holdings_treemap.html"))
+    if include_holdings_area:
+        written.append(_save_html(holdings_over_time_chart(val), out / "holdings_stacked.html"))
+    written.append(_save_html(pnl_per_ticker_chart(tr, val), out / "pnl.html"))
+    written.append(_save_html(cashflow_chart(tx), out / "cashflow.html"))
+    console.print(f"Wrote [bold]{len(written)}[/bold] files under [bold]{out}[/bold]:")
+    for p in written:
+        console.print(f"  {p}")
 
 
 @app.command("account-chart")

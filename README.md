@@ -31,11 +31,14 @@ uv sync
 # 3. Print the headline summary
 uv run ig-analytics summary
 
-# 4. Build any of the charts (writes self-contained HTML)
-uv run ig-analytics account-chart  --output charts/account_value.html
-uv run ig-analytics holdings-chart --output charts/holdings.html
-uv run ig-analytics pnl-chart      --output charts/pnl.html
-uv run ig-analytics cashflow-chart --output charts/cashflow.html
+# 4. Build all charts at once (writes self-contained HTML under ./charts/)
+uv run ig-analytics charts --out charts
+
+# Or individual charts:
+# uv run ig-analytics account-chart  --output charts/account_value.html
+# uv run ig-analytics holdings-chart --output charts/holdings.html
+# uv run ig-analytics pnl-chart      --output charts/pnl.html
+# uv run ig-analytics cashflow-chart --output charts/cashflow.html
 
 # 5. Or launch the unified dashboard
 uv run ig-analytics dashboard
