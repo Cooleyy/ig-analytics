@@ -1,53 +1,50 @@
 # ig-analytics
 
-A Python package and **Streamlit** dashboard for analysing **IG.com** share-dealing **CSV exports**. It rebuilds cash and positions in GBP, pulls prices from **yfinance**, and surfaces **account value**, **holdings**, **FIFO trading P&amp;L** (realised + unrealised), and **monthly cashflow**.
+Python tools and a **Streamlit** dashboard for analysing **IG.com** share-dealing **CSV exports**. The pipeline reconstructs cash and positions in GBP, prices holdings via **yfinance** (with a local parquet cache), and surfaces **account value over time**, **current holdings**, **FIFO trading P&amp;L** (realised and unrealised), **passive index benchmarks** (CSPX.L / VUKE.L), and **monthly cashflow**.
+
+**Interface:** a **Typer** CLI (`ig-analytics`) for tables and HTML charts, plus **`dashboard`** to launch Streamlit.
 
 ## Features
 
 | Area | What you get |
 |------|----------------|
-| **Cash & valuation** | Time series of total account value (cash + holdings in GBP), aligned with parsed transactions and trades. |
-| **symbol map** | IG `market_name` → Yahoo ticker + currency (`symbols.py`); extended-hour duplicate names share one FIFO book. |
-| **Holdings** | Treemap and stacked-area-by-ticker charts; table of open positions with market value, FIFO cost basis, unrealised P&amp;L and %. |
-| **FIFO P&amp;L** | One chronological cost book per Yahoo ticker from `cost_proceeds_gbp`; partial sells show realised on the closed lots; **lifetime** table = realised + unrealised on what is still open. |
-| **Lifetime table** | Per ticker: `open_qty`, realised, market value, unrealised, **total** (trading P&amp;L from fills), optional `total_pct` vs cumulative buy notionals. **Unpriced** rows (e.g. some rights lines) have no Yahoo price; unreal shows as **—**. |
-| **CLI `summary`** | Account headline metrics (value, deposits, total/realised/unrealised P&amp;L, dividends, fees, taxes), **current holdings**, **lifetime P&amp;L** + **TOTAL** row, passive **CSPX.L** + **VUKE** benchmarks vs IG, plus **per-cash-deposit** rows for hypothetical **CSPX.L** only (value today and % vs deposit-day close). |
-| **Benchmark vs index** | **Streamlit › Benchmark**: **CSPX.L** (USD iShares S&amp;P 500 UCITS) and/or **VUKE.L** buy-and-hold from **cash_in** / **cash_out** (`benchmark_compare` / `benchmark_compare_both`; combined chart `benchmark_both_indices_chart`). CSPX converts via **`GBPUSD=X`**. **`charts`** / **`benchmark-chart`** write **`benchmark.html`**. |
-| **Streamlit** | Tabs: Overview, **Benchmark**, Holdings, P&amp;L, Cash flow, Trade log — Plotly + tables as above; P&amp;L tab has lifetime bar chart (**TOTAL** bar). |
-| **Standalone HTML charts** | `charts` CLI writes self-contained Plotly HTML (archive old files under `old/<timestamp>/` by default). |
-| **Cashflow analytics** | Transaction categories (deposits, dividends, interest, commissions, tax, custody, FX fees, …) and monthly stacked cashflow chart. |
-| **Cache** | Parquet cache under `cache/prices/` for cheap re-runs. |
-| **`refresh-prices`** | CLI to pre-warm the price cache for currently mapped tickers. |
+| **Cash & valuation** | Daily total account value (cash + holdings in GBP), aligned with parsed transactions and trades. |
+| **Symbol map** | IG `market_name` → Yahoo ticker + currency (`portfolio/symbols.py`); duplicate venue names for the same instrument share one FIFO book. |
+| **Holdings** | Treemap and optional stacked-area-over-time charts; tables with market value, FIFO cost basis, unrealised P&amp;L and %. |
+| **FIFO P&amp;L** | Per-Yahoo-ticker cost book from trade fills; partial sells realise P&amp;L on closed lots; **lifetime** row = realised + unrealised on open quantity. |
+| **Lifetime table** | Per ticker: `open_qty`, realised, market value, unrealised, **total**, optional `total_pct` vs cumulative buy notionals. **Unpriced** buckets (e.g. some rights lines) show unrealised as **—**. |
+| **CLI `summary`** | Headline metrics, **current holdings**, **lifetime P&amp;L** + **TOTAL**, passive **CSPX.L** + **VUKE** benchmarks vs your account, and **per cash deposit** hypothetical **CSPX.L** uplift rows. |
+| **Benchmarks** | Deposit/withdraw-only buy-and-hold vs **CSPX.L** and/or **VUKE.L** (`analysis/benchmark.py`); USD sleeve converts via **`GBPUSD=X`**. Streamlit **Benchmark** tab + **`benchmark-chart`** / **`charts`**. |
+| **Streamlit** | Tabs: Overview, Benchmark, Holdings, P&amp;L, Cash flow, Trade log — Plotly charts and tables (see below). |
+| **Standalone HTML** | **`charts`** writes a bundle of Plotly HTML files; **`--archive`** moves prior top-level `*.html` under `old/<timestamp>/`. |
+| **Cashflow** | Transaction categories (deposits, dividends, interest, commissions, tax, custody, FX fees, …) and monthly chart. |
+| **Cache** | `cache/prices/*.parquet` for faster reruns. |
+| **`refresh-prices`** | Pre-warm daily bars for tickers currently in `TradeHistory` (default window: last **60** days, configurable). |
 
-**Included in FIFO lifetime totals:** trading gains/losses from share fills only.  
-**Excluded (by design):** dividends, interest — those appear under **cashflow** / headline summary, not duplicated in per-instrument lifetime totals.
+**FIFO lifetime totals** include trading gains/losses from **share fills** only. **Dividends and interest** appear in **cashflow** / headline summary, not duplicated in per-instrument lifetime totals.
 
-ETF proxies use dividend-unadjusted closes (consistent with valuations). The benchmark ignores **trade** / **commission** ledger lines so only **external cash** drives the hypothetical index sleeve.
+ETF history uses **dividend-unadjusted** closes where relevant for consistency with IG-style valuations. Benchmark curves use **external cash** from transactions (`cash_in` / `cash_out`); internal trade rows do not fund the hypothetical index sleeve.
 
-## What you need
+## Requirements
 
-- **Python** with [`uv`](https://docs.astral.sh/uv) (see `pyproject.toml`).
-- Under **`./data/`** (or paths in `config`):
+- **Python 3.14+** (see `.python-version` and `pyproject.toml`).
+- **[uv](https://docs.astral.sh/uv)** for environments and `uv run`.
+- IG export CSVs under **`./data/`** (gitignored), typically:
   - `TransactionHistory-*.csv`
   - `TradeHistory-*.csv`
-  - `ActivityHistory-*.csv`
+  - `ActivityHistory-*.csv` (used by helpers/tests; core CLI valuation uses transactions + trades)
 
 ## Quick start
 
 ```bash
 uv sync
 
-# Headline metrics + holdings + lifetime P&L table (with TOTAL row)
 uv run ig-analytics summary
 
-# Pre-warm yfinance-backed cache for held tickers
 uv run ig-analytics refresh-prices
 
-# Export Plotly charts to ./charts/ (includes account_vs_cspx.html + benchmark.html, etc.)
 uv run ig-analytics charts --out charts
-# uv run ig-analytics account-vs-cspx-chart --output charts/account_vs_cspx.html
 
-# Interactive dashboard (browser)
 uv run ig-analytics dashboard
 # or: uv run streamlit run src/ig_analytics/streamlit_app.py
 ```
@@ -56,66 +53,77 @@ uv run ig-analytics dashboard
 
 | Command | Purpose |
 |---------|---------|
-| `summary` | Rich tables: account summary, current holdings (unrealised), lifetime FIFO P&amp;L by instrument + **TOTAL**. |
-| `dashboard` | Start Streamlit. |
-| `refresh-prices` | Fetch recent daily bars for tickers seen in trades (cache). |
-| `charts` | Write `account_value.html`, **`account_vs_cspx.html`** (IG total vs passive **CSPX.L** only), `holdings_treemap.html`, optional `holdings_stacked.html` (`--holdings-area` / `--no-holdings-area`), `pnl.html` (lifetime FIFO bars + **TOTAL** bar), **`benchmark.html`** (IG vs **CSPX.L** + **VUKE.L**), `cashflow.html`. Flags: `--out`, `--archive` / `--no-archive`. |
-| `account-chart` | Single file: account value over time (stacked cash + holdings + total). |
-| `account-vs-cspx-chart` | **`account_vs_cspx.html`**: IG total GBP vs hypothetical **CSPX.L** (same deposit/withdraw model). |
-| `holdings-chart` | Treemap (default) or `--over-time` stacked area. |
-| `pnl-chart` | Lifetime FIFO P&amp;L bar chart HTML. |
-| `benchmark-chart` | **`benchmark.html`**: IG account vs passive **CSPX.L** (S&amp;P 500 UCITS) and **VUKE.L**. |
-| `cashflow-chart` | Monthly cashflow HTML. |
+| `summary` | Rich tables: account summary, holdings, lifetime FIFO P&amp;L + **TOTAL**, benchmarks, per-deposit CSPX table. |
+| `dashboard` | Start Streamlit (`streamlit run …/streamlit_app.py`). |
+| `refresh-prices` | Refresh cached daily prices for held tickers (`--days`, default 60). |
+| `charts` | Writes **`account_value.html`**, **`account_vs_cspx.html`**, **`holdings_treemap.html`**, optional **`holdings_stacked.html`** (`--holdings-area` / `--no-holdings-area`), **`pnl.html`**, **`benchmark.html`**, **`cashflow.html`**. Flags: `--out`, `--archive` / `--no-archive`. |
+| `account-chart` | Single file: account value over time (default output name `account_value.html`). |
+| `account-vs-cspx-chart` | IG vs passive CSPX sleeve (`account_vs_cspx.html`). |
+| `holdings-chart` | Treemap (default) or `--over-time` stacked area (`holdings.html`). |
+| `pnl-chart` | Lifetime FIFO bar chart (`pnl.html`). |
+| `benchmark-chart` | IG vs CSPX.L + VUKE.L (`benchmark.html`). |
+| `cashflow-chart` | Monthly cashflow (`cashflow.html`). |
 
 ## Streamlit tabs
 
-1. **Overview** — Account value chart (cash + holdings); lifetime cashflow-style totals table; last 30 days value change.
-2. **Benchmark** — **IG vs CSPX.L value over time** (two curves); optional **VUKE** via radio; GBP excess captions; per-deposit **CSPX.L** uplift table only.
-3. **Holdings** — Treemap, holdings value over time, unrealised P&amp;L detail table.
-4. **P&amp;L** — Lifetime FIFO bar chart (per ticker + **TOTAL**), full lifetime dataframe.
-5. **Cash flow** — Monthly category chart, raw transaction rows.
-6. **Trade log** — Parsed trade fills (timestamps, direction, quantities, GBP consideration, FX rate).
+1. **Overview** — Account value chart; lifetime totals table; headline metrics.
+2. **Benchmark** — IG vs CSPX.L (and VUKE option); per-deposit CSPX uplift table.
+3. **Holdings** — Treemap, holdings over time, unrealised P&amp;L table.
+4. **P&amp;L** — Lifetime FIFO bars + **TOTAL**, full dataframe.
+5. **Cash flow** — Monthly category chart, raw rows.
+6. **Trade log** — Parsed fills (time, direction, qty, GBP consideration, FX).
 
 ## Project layout
 
 ```
 src/ig_analytics/
-  config.py
-  parsers/           # transactions, trades, activity
-  portfolio/           # symbols, cash_ledger, positions, valuation
-  analysis/
-    fifo.py             # unified per-ticker FIFO from trades
-    metrics.py          # cashflow, portfolio returns, lifetime_pnl_by_ticker, …
-    benchmark.py       # passive index vs account (deposit/withdraw buy-and-hold)
-  prices/              # yfinance + disk cache
+  config.py              # paths, optional Phase 2 env (dotenv)
+  parsers/               # transactions, trades, activity
+  portfolio/             # symbols, cash_ledger, positions, valuation
+  analysis/              # fifo, metrics, benchmark
+  prices/                # yfinance + parquet cache
   fx/
-  charts/builders.py   # Plotly figures
+  charts/builders.py     # Plotly figures
   cli.py
   streamlit_app.py
+scripts/                 # optional dev / probe utilities (not required at runtime)
+tests/
 ```
 
-## Phase 1 stack
+## Stack
 
-- **Prices:** yfinance (daily grid for valuation; hourly/1m available in provider for other use).
-- **FX:** USD/EUR → GBP via Yahoo FX pairs (e.g. `GBPUSD=X`).
-- **Prices on disk:** `cache/prices/*.parquet`.
+**Current:** yfinance for EOD-style prices; Yahoo FX pairs for cross-currency; parquet under `cache/prices/`.
 
-## Phase 2 (planned)
+**Planned (Phase 2):** optional denser US intraday providers (`HFDataProvider`, `PolygonProvider`) once wired — env placeholders in `.env.example`.
 
-- `HFDataProvider` for US 1-min history (hourly aggregate).
-- `PolygonProvider` for denser US intraday.
-- Resolver to pick provider per symbol and range.
+## Developing
+
+```bash
+uv sync --all-groups
+uv run ruff check src tests
+uv run pytest
+```
+
+## Privacy / safe to push
+
+Do **not** commit:
+
+- **`.env`** — ignored; optional future API keys only.
+- **`./data/`** — IG CSVs (account identifiers, full history); **ignored**.
+- **`./cache/`** — ignored.
+- **`*.html`** — generated charts may embed portfolio detail; **ignored** (do not `git add -f` chart outputs).
+
+This repo’s tracked files are source + tests + lockfile only. **`pyproject.toml`** authors list is name-only (no email in metadata). Before `git push`, run **`git status`** and confirm no secrets or `data/` paths appear as staged.
 
 ## Notes on data accuracy
 
-- Cash reconstructed from categorized transactions aims to reconcile with IG’s funds figure when mappings are correct.
-- **`SYMBOL_MAP.currency`** must match each instrument’s **`TradeHistory`** `Currency`**. US/EUR-listed LSE ETFs need the right Yahoo share class (`ISFD.L`, `VFEM.DE`, etc.).
-- Yahoo **GBp** LSE listings are normalised to whole GBP where applicable.
-- **`auto_adjust=False`** on equity history so splits/dividends align with how IG quotes market value; dividends stay in **cash ledger** / cashflow.
+- Cash from categorised transactions should reconcile with IG when category mappings match.
+- **`SYMBOL_MAP.currency`** must align with **`TradeHistory`** `Currency`**. Some instruments need the correct Yahoo listing (`ISFD.L`, `VFEM.DE`, etc.).
+- Yahoo **GBp** listings are normalised to whole GBP where applicable.
+- **`auto_adjust=False`** on equity history so splits/dividends align with IG-style marks; dividends remain in the cash ledger / cashflow.
 
 ### FIFO quirks
 
-- **Multi-line IG names** (24h vs all sessions) that map to one ticker share **one FIFO book** (sorted by fill time).
-- **Corporate-action / rights** lines sometimes repeat with spelling variants; known easyJet-style variants are merged to one **unpriced** bucket (`yahoo=None`).
-- **`total_pct`** is `total_gbp / gross abs buy notionals` for that bucket — useful as a coarse per-name return, not tax advice.
-
+- Multiple IG `market_name` strings mapping to one ticker share **one FIFO book** (ordered by fill time).
+- Corporate-action / rights lines may have spelling variants; known merges collapse to one **unpriced** bucket.
+- **`total_pct`** is a coarse return vs buy notionals, not tax advice.

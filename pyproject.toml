@@ -3,9 +3,7 @@ name = "ig-analytics"
 version = "0.1.0"
 description = "Analyse IG.com share-dealing CSV exports: cash + position reconstruction, account value over time, P&L per holding, interactive Plotly charts."
 readme = "README.md"
-authors = [
-    { name = "Jason Cooley", email = "jcool841@yahoo.com" }
-]
+authors = [{ name = "Jason Cooley" }]
 requires-python = ">=3.14"
 dependencies = [
     "numpy>=2.0",
