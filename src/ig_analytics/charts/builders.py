@@ -117,7 +117,12 @@ def holdings_over_time_chart(valuation: ValuationResult) -> go.Figure:
     holdings = valuation.holdings_gbp.copy()
     keep = holdings.abs().max() > 100.0
     holdings = holdings.loc[:, keep]
-    holdings = holdings[holdings.columns[holdings.iloc[-1].abs().sort_values(ascending=False).index]]
+    if holdings.empty:
+        return go.Figure().update_layout(title="No holdings to display", template=_PLOTLY_TEMPLATE)
+    # Order columns by today's GBP value (largest first) so the stacked area
+    # paints the biggest holdings on the bottom.
+    sort_order = holdings.iloc[-1].abs().sort_values(ascending=False).index
+    holdings = holdings.reindex(columns=sort_order)
 
     fig = go.Figure()
     for col in holdings.columns:

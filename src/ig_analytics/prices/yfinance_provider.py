@@ -38,9 +38,10 @@ yf.set_tz_cache_location(str(_YF_CACHE_DIR))
 with contextlib.suppress(Exception):
     yf.cache.set_cache_location(str(_YF_CACHE_DIR))
 
-# yfinance logs failed downloads at WARN level; quieten them since we already
-# return empty DataFrames and the caller decides what to do with delisted tickers.
-logging.getLogger("yfinance").setLevel(logging.ERROR)
+# yfinance logs "possibly delisted" + "Failed download" messages at ERROR level
+# for every ticker we know is delisted (CINE.L, TBK.L). Suppress everything below
+# CRITICAL since the caller already handles empty DataFrames gracefully.
+logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
 _INTERVAL_MAP: dict[Frequency, str] = {
     "1d": "1d",
