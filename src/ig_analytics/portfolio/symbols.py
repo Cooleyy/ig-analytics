@@ -7,7 +7,9 @@ add `polygon` / `hfdata` fields and a per-symbol exchange identifier.
 Notes on individual instruments seen in the CSVs:
   - 24 Hours / All Sessions variants are the same underlying equity, just IG's
     extended-hours wrapper.
-  - UK ETFs all map to LSE-listed `.L` tickers.
+  - LSE-listed ETFs can be USD- or EUR-denominated share classes; the Yahoo
+    ticker + `Symbol.currency` must match IG's trade `Currency` column, not
+    just the listing venue.
   - Tuscan Holdings -> renamed to Microvast (MVST) after SPAC merger Jul-2021.
   - Corsair Gaming (CRSR) -> taken private Sep-2024 (post-trade in our data).
   - Ted Baker (TBK.L) -> acquired and delisted Oct-2022 (post-trade in our data).
@@ -57,7 +59,11 @@ SYMBOL_MAP: dict[str, Symbol] = {
         "CRSR", "USD", delisted=True, note="Taken private Sep-2024"
     ),
     # --- UK-listed instruments ---
-    "iShares Core FTSE 100 UCITS ETF": Symbol("ISF.L", "GBP"),  # quoted in GBp by Yahoo
+    "iShares Core FTSE 100 UCITS ETF": Symbol(
+        "ISFD.L",
+        "USD",
+        note="USD-acc LSE share class; IG reports USD market value. ISF.L is the GBP/GBp class.",
+    ),
     "FTSE 100 UCITS ETF": Symbol(
         "UB03.L", "GBP", note="UBS ETF (LU) FTSE 100 UCITS ETF; quoted in GBp by Yahoo"
     ),
@@ -65,7 +71,11 @@ SYMBOL_MAP: dict[str, Symbol] = {
     "iShares Core S&P 500 UCITS ETF - CSPX": Symbol(
         "CSPX.L", "USD", note="USD share class listed on LSE; Yahoo quotes in USD"
     ),
-    "Vanguard FTSE Emerging Markets UCITS ETF": Symbol("VFEM.L", "GBP"),
+    "Vanguard FTSE Emerging Markets UCITS ETF": Symbol(
+        "VFEM.DE",
+        "EUR",
+        note="EUR share class listed in Germany; matches IG EUR prices. VFEM.L is a different GBP line.",
+    ),
     "iShares - Healthcare Innovation UCITS ETF USD": Symbol(
         "HEAL.L", "USD", note="USD share class listed on LSE; Yahoo quotes in USD"
     ),

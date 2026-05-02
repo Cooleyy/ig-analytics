@@ -72,9 +72,18 @@ class TestPositionLedger:
         snap = snap.set_index("yahoo")["quantity"].to_dict()
 
         expected = {
-            "ISF.L": 2130, "GOOGL": 60, "NET": 100, "DOCN": 200, "INTC": 200,
-            "CSPX.L": 55, "IEUX.L": 217, "CRSP": 175, "RIVN": 570, "RDDT": 50,
-            "UB03.L": 61, "VFEM.L": 92,
+            "ISFD.L": 2130,
+            "GOOGL": 60,
+            "NET": 100,
+            "DOCN": 200,
+            "INTC": 200,
+            "CSPX.L": 55,
+            "IEUX.L": 217,
+            "CRSP": 175,
+            "RIVN": 570,
+            "RDDT": 50,
+            "UB03.L": 61,
+            "VFEM.DE": 92,
         }
         for ticker, qty in expected.items():
             assert snap.get(ticker) == qty, f"{ticker}: expected {qty}, got {snap.get(ticker)}"

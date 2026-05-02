@@ -51,7 +51,7 @@ class FXProvider:
         from_ccy = from_ccy.upper()
         if from_ccy == self.settings.base_currency:
             idx = pd.date_range(start, end, freq="D" if freq == "1d" else "h", tz="UTC")
-            return pd.Series(1.0, index=idx, name="USDGBP")
+            return pd.Series(1.0, index=idx, name="GBPGBP")
 
         if from_ccy not in _YF_FX_SYMBOLS:
             raise KeyError(f"No FX symbol configured for {from_ccy}->GBP")

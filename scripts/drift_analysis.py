@@ -30,24 +30,24 @@ IG_TOTAL_GBP = 166_730.90
 IG_POSITIONS_GBP = 150_400.78
 IG_CASH_GBP = 16_330.12
 
-# (yahoo_ticker, ig_currency, qty, ig_market_value_in_native_ccy, ig_latest_price_native)
-# Notes on prices:
-#   - GBP positions: IG shows "Latest" in pence for some tickers, GBP for others;
-#     we normalise to GBP per share. The market value is always in £.
-#   - USD positions: market value is in USD per the IG screenshot.
+# Per-position natives from IG (02-May-2026, markets closed). Share classes:
+#   - iShares Core FTSE 100: USD-acc LSE (ISFD.L), not ISF.L (GBp class).
+#   - Vanguard Emerging: EUR-listed (VFEM.DE), not VFEM.L (GBP class).
+#
+# Columns: Yahoo ticker resolved by our SYMBOL_MAP; native ccy IG used for Market
+# value; qty; market value native; Latest price native.
 IG_POSITIONS = [
-    # (ticker,  ccy,   qty,   ig_value_native, ig_price_native)
-    ("ISF.L",   "GBP", 2130,   21_223.32,        9.964),    # 9.964 GBP
-    ("CSPX.L",  "USD",   55,   42_889.55,      779.81),     # 779.81 USD
+    ("VFEM.DE", "EUR",   92,    6_339.72,       68.91),
+    ("ISFD.L",  "USD", 2130,   21_223.32,        9.964),
+    ("CSPX.L",  "USD",   55,   42_889.55,      779.81),
     ("GOOGL",   "USD",   60,   23_077.80,      384.63),
     ("NET",     "USD",  100,   21_599.00,      215.99),
     ("DOCN",    "USD",  200,   20_564.00,      102.82),
     ("INTC",    "USD",  200,   19_912.00,       99.56),
-    ("IEUX.L",  "GBP",  217,    9_869.16,       45.48),     # 45.48 GBP (4548p)
+    ("IEUX.L",  "GBP",  217,    9_869.16,       45.48),
     ("CRSP",    "USD",  175,    8_995.00,       51.40),
     ("RIVN",    "USD",  570,    8_595.60,       15.08),
     ("RDDT",    "USD",   50,    8_325.00,      166.50),
-    ("VFEM.L",  "GBP",   92,    6_339.72,       68.91),     # 68.91 GBP (6889p)
     ("UB03.L",  "GBP",   61,    5_851.12,       95.92),
 ]
 

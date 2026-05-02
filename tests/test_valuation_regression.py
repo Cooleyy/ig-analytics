@@ -5,8 +5,9 @@ skipped in offline runs. It verifies:
 
   - cash balance reconciles exactly to IG's funds figure
   - per-position quantities match the IG screenshot
-  - total account value is within 5% of IG's reported total (gap explained
-    by FX timing - see README)
+  - holdings GBP total near IG positions line (within ~£400; residual is
+    Yahoo EOD FX + quote timing vs IG's consolidated cross-rate).
+  - total account value near IG total (within ~£500 for the same reason).
 """
 from __future__ import annotations
 
@@ -20,11 +21,21 @@ from ig_analytics.parsers.transactions import parse_transactions
 from ig_analytics.portfolio.valuation import value_over_time
 
 EXPECTED_TOTAL = 166_730.90
+EXPECTED_POSITIONS_GBP = 150_400.78
 EXPECTED_CASH = 16_330.12
 EXPECTED_QUANTITIES = {
-    "ISF.L": 2130, "GOOGL": 60, "NET": 100, "DOCN": 200, "INTC": 200,
-    "CSPX.L": 55, "IEUX.L": 217, "CRSP": 175, "RIVN": 570, "RDDT": 50,
-    "UB03.L": 61, "VFEM.L": 92,
+    "ISFD.L": 2130,
+    "GOOGL": 60,
+    "NET": 100,
+    "DOCN": 200,
+    "INTC": 200,
+    "CSPX.L": 55,
+    "IEUX.L": 217,
+    "CRSP": 175,
+    "RIVN": 570,
+    "RDDT": 50,
+    "UB03.L": 61,
+    "VFEM.DE": 92,
 }
 
 
@@ -62,12 +73,19 @@ def test_position_quantities(valuation_today, ticker, qty):
     assert float(val.quantity[ticker].iloc[-1]) == qty
 
 
-def test_total_value_within_5pct_of_screenshot(valuation_today):
-    """Allow up to 5% drift to absorb FX timing differences (see README)."""
+def test_holdings_gbp_near_ig_positions_line(valuation_today):
+    """Open positions GBP total should track IG after correct share-class mapping."""
+    _, _, val = valuation_today
+    holdings = float(val.holdings_gbp.iloc[-1].sum())
+    assert abs(holdings - EXPECTED_POSITIONS_GBP) < 400.0, (
+        f"Holdings £{holdings:,.2f} vs IG positions £{EXPECTED_POSITIONS_GBP:,.2f}"
+    )
+
+
+def test_total_value_near_ig_screenshot(valuation_today):
+    """Tight band: residual is Yahoo EOD vs IG consolidated FX, not wrong tickers."""
     _, _, val = valuation_today
     today_total = float(val.total_gbp.iloc[-1])
-    diff = abs(today_total - EXPECTED_TOTAL)
-    assert diff / EXPECTED_TOTAL < 0.05, (
-        f"Total value {today_total:,.2f} differs from screenshot {EXPECTED_TOTAL:,.2f} "
-        f"by {diff:,.2f} ({diff / EXPECTED_TOTAL:+.1%})"
+    assert abs(today_total - EXPECTED_TOTAL) < 500.0, (
+        f"Total £{today_total:,.2f} vs IG £{EXPECTED_TOTAL:,.2f}"
     )

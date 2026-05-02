@@ -81,9 +81,14 @@ src/ig_analytics/
 - Cash balances reconcile **exactly** with IG's "Funds available" figure (every
   transaction category contributes; sanity check: GBP £16,330.12 in current data).
 - Position quantities reconcile exactly with the IG "Open positions" view.
-- Holdings GBP value sometimes differs from IG's reported value by a few percent
-  due to FX timing (IG uses spot at calculation time, we use daily close).
-- Yahoo quotes some LSE ETFs in pence (`GBp`) - the YFinanceProvider auto-detects
+- **`SYMBOL_MAP.currency` must match the `TradeHistory` `Currency` column** on the
+  latest fill — LSE-listed instruments are not necessarily GBP-priced (e.g. the
+  USD-acc iShares Core FTSE 100 class uses `ISFD.L`, Vanguard Emerging EUR uses
+  `VFEM.DE`). Wrong share-class tickers dwarf any FX-quote timing issue.
+- After correct tickers, holdings GBP totals track IG within a few hundred
+  pounds: residual drift is Yahoo EOD closes + `GBPUSD=X` / `GBPEUR=X` vs IG's
+  consolidated valuation FX.
+- Yahoo quotes some LSE ETFs in pence (`GBp`) — the `YFinanceProvider` auto-detects
   this and normalises to whole GBP.
 - yfinance is used with `auto_adjust=False` so prices match IG's market value.
   Dividends are captured separately in the cash ledger to avoid double-counting.
