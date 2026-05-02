@@ -8,6 +8,12 @@ from __future__ import annotations
 import pandas as pd
 import plotly.graph_objects as go
 
+from ig_analytics.analysis.benchmark import (
+    BenchmarkCompareResult,
+    benchmark_compare,
+    benchmark_compare_both,
+    benchmark_label_short,
+)
 from ig_analytics.analysis.metrics import lifetime_pnl_by_ticker, unrealized_pnl_per_ticker
 from ig_analytics.portfolio.cash_ledger import build_cash_ledger
 from ig_analytics.portfolio.valuation import ValuationResult
@@ -84,6 +90,48 @@ def account_value_chart(
         template=_PLOTLY_TEMPLATE,
         hovermode="x unified",
         legend={"orientation": "h", "y": -0.15},
+    )
+    return fig
+
+
+def account_value_vs_cspx_benchmark_chart(
+    valuation: ValuationResult,
+    transactions: pd.DataFrame,
+) -> go.Figure:
+    """Actual IG total value vs hypothetical **CSPX.L** sleeve (same cash-in/out rule as benchmarks)."""
+    bm = benchmark_compare(
+        transactions=transactions,
+        valuation=valuation,
+        benchmark_key="SPX",
+    )
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=valuation.grid,
+            y=valuation.total_gbp.values,
+            name="Your IG account",
+            mode="lines",
+            line={"width": 2.2, "color": "#111827"},
+            hovertemplate="<b>IG total</b><br>%{x|%Y-%m-%d}: £%{y:,.2f}<extra></extra>",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=bm.grid,
+            y=bm.benchmark_total_gbp.values,
+            name=f"Passive {bm.ticker} (external cash flows)",
+            mode="lines",
+            line={"width": 2, "color": "#16A34A", "dash": "dot"},
+            hovertemplate="<b>CSPX.L buy & hold</b><br>%{x|%Y-%m-%d}: £%{y:,.2f}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        title=f"Account value vs passive {bm.ticker} (deposit/withdraw model)",
+        xaxis_title="Date",
+        yaxis_title="Total value (GBP)",
+        template=_PLOTLY_TEMPLATE,
+        hovermode="x unified",
+        legend={"orientation": "h", "y": -0.22},
     )
     return fig
 
@@ -247,6 +295,111 @@ def lifetime_pnl_bar_chart(trades: pd.DataFrame, valuation: ValuationResult) -> 
             "categoryarray": ys,
             "categoryorder": "array",
         },
+    )
+    return fig
+
+
+def benchmark_vs_index_chart(result: BenchmarkCompareResult) -> go.Figure:
+    """Actual IG valuation vs hypothetical buy-and-hold index ETF driven by deposits/withdrawals."""
+    label = benchmark_label_short(result.benchmark_key)
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=result.grid,
+            y=result.actual_total_gbp.values,
+            name="Your IG account",
+            mode="lines",
+            line={"width": 1.8, "color": "#1e3a8a"},
+            hovertemplate="<b>IG account</b><br>%{x|%Y-%m-%d}: £%{y:,.2f}<extra></extra>",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=result.grid,
+            y=result.benchmark_total_gbp.values,
+            name=f"Passive {result.ticker}",
+            mode="lines",
+            line={"width": 1.4, "color": "#16A34A", "dash": "dot"},
+            hovertemplate=(
+                f"<b>{result.ticker}</b><br>"
+                "%{x|%Y-%m-%d}: £%{y:,.2f}<extra></extra>"
+            ),
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=result.grid,
+            y=result.excess_gbp.values,
+            name="Excess (account - benchmark)",
+            mode="lines",
+            line={"width": 1.0, "color": "#9D174D"},
+            hovertemplate="<b>Excess</b><br>%{x|%Y-%m-%d}: £%{y:,.2f}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        title=f"Account vs passive {label}",
+        xaxis_title="Date",
+        yaxis_title="GBP",
+        template=_PLOTLY_TEMPLATE,
+        hovermode="x unified",
+        legend={"orientation": "h", "y": -0.25},
+    )
+    return fig
+
+
+def benchmark_both_indices_chart(
+    transactions: pd.DataFrame,
+    valuation: ValuationResult,
+    *,
+    pair: tuple[BenchmarkCompareResult, BenchmarkCompareResult] | None = None,
+) -> go.Figure:
+    """IG account vs passive **CSPX.L** and **VUKE.L** on the same deposit/withdraw rule."""
+    spx, ftse = pair or benchmark_compare_both(
+        transactions=transactions, valuation=valuation
+    )
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=spx.grid,
+            y=spx.actual_total_gbp.values,
+            name="Your IG account",
+            mode="lines",
+            line={"width": 1.8, "color": "#1e3a8a"},
+            hovertemplate="<b>IG account</b><br>%{x|%Y-%m-%d}: £%{y:,.2f}<extra></extra>",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=spx.grid,
+            y=spx.benchmark_total_gbp.values,
+            name=f"Passive {spx.ticker} (S&P 500, UCITS)",
+            mode="lines",
+            line={"width": 1.3, "color": "#16A34A", "dash": "dot"},
+            hovertemplate=(
+                "<b>" + spx.ticker + "</b><br>%{x|%Y-%m-%d}: £%{y:,.2f}<extra></extra>"
+            ),
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=ftse.grid,
+            y=ftse.benchmark_total_gbp.values,
+            name=f"Passive {ftse.ticker} (FTSE 100 proxy)",
+            mode="lines",
+            line={"width": 1.3, "color": "#CA8A04", "dash": "dash"},
+            hovertemplate=(
+                "<b>" + ftse.ticker + "</b><br>%{x|%Y-%m-%d}: £%{y:,.2f}<extra></extra>"
+            ),
+        )
+    )
+    fig.update_layout(
+        title="Account vs passive CSPX.L and VUKE.L (external cash flows only)",
+        xaxis_title="Date",
+        yaxis_title="GBP",
+        template=_PLOTLY_TEMPLATE,
+        hovermode="x unified",
+        legend={"orientation": "h", "y": -0.28},
     )
     return fig
 

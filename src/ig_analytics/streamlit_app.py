@@ -1,5 +1,8 @@
 """Streamlit dashboard for ig-analytics.
 
+Tabs: Overview, Benchmark (passive ETF vs IG), Holdings, FIFO lifetime totals, cash flow,
+trade fills.
+
 Launch via `uv run streamlit run src/ig_analytics/streamlit_app.py`
 or via the CLI: `uv run ig-analytics dashboard`.
 """
@@ -10,6 +13,12 @@ from datetime import UTC, datetime
 import pandas as pd
 import streamlit as st
 
+from ig_analytics.analysis.benchmark import (
+    benchmark_compare,
+    benchmark_compare_both,
+    benchmark_label_short,
+    cash_deposit_tranche_table,
+)
 from ig_analytics.analysis.metrics import (
     cashflow_summary,
     lifetime_pnl_by_ticker,
@@ -18,6 +27,9 @@ from ig_analytics.analysis.metrics import (
 )
 from ig_analytics.charts.builders import (
     account_value_chart,
+    account_value_vs_cspx_benchmark_chart,
+    benchmark_both_indices_chart,
+    benchmark_vs_index_chart,
     cashflow_chart,
     holdings_over_time_chart,
     holdings_treemap,
@@ -46,6 +58,12 @@ def _money(v: float) -> str:
     return f"£{v:,.2f}"
 
 
+def _bench_radio_label(key: str) -> str:
+    if key == "BOTH":
+        return "Both (CSPX.L + VUKE.L)"
+    return benchmark_label_short(key)
+
+
 end = datetime.now(UTC).replace(microsecond=0)
 state = _load(end.isoformat())
 tx: pd.DataFrame = state["tx"]
@@ -71,8 +89,8 @@ m3.metric(
 )
 m4.metric("Dividends collected", _money(cf.dividends))
 
-tab_overview, tab_holdings, tab_pnl, tab_cash, tab_trades = st.tabs(
-    ["Overview", "Holdings", "P&L", "Cash flow", "Trade log"]
+tab_overview, tab_bench, tab_holdings, tab_pnl, tab_cash, tab_trades = st.tabs(
+    ["Overview", "Benchmark", "Holdings", "P&L", "Cash flow", "Trade log"]
 )
 
 with tab_overview:
@@ -119,6 +137,78 @@ with tab_overview:
         delta = recent.iloc[-1] - recent.iloc[0]
         st.metric("30-day change", _money(delta), f"{delta / recent.iloc[0]:+.1%}")
         st.line_chart(recent)
+
+with tab_bench:
+    st.subheader("IG account vs passive CSPX.L (over time)")
+    st.plotly_chart(
+        account_value_vs_cspx_benchmark_chart(val, tx), use_container_width=True
+    )
+    st.markdown("---")
+    st.subheader("Benchmark detail (charts & tables)")
+    bench_key = st.radio(
+        "Hypothetical ETF (cash_in / cash_out only)",
+        options=("SPX", "FTSE100", "BOTH"),
+        format_func=_bench_radio_label,
+        horizontal=True,
+    )
+    if bench_key == "BOTH":
+        bm_pair = benchmark_compare_both(transactions=tx, valuation=val)
+        bm_spx, bm_ftse = bm_pair
+        st.plotly_chart(
+            benchmark_both_indices_chart(tx, val, pair=bm_pair),
+            use_container_width=True,
+        )
+        b1, b2, b3 = st.columns(3)
+        b1.metric("Latest account", _money(float(bm_spx.actual_total_gbp.iloc[-1])))
+        b2.metric("Passive CSPX.L (latest)", _money(float(bm_spx.benchmark_total_gbp.iloc[-1])))
+        b3.metric("Passive VUKE.L (latest)", _money(float(bm_ftse.benchmark_total_gbp.iloc[-1])))
+        st.caption(
+            f"Excess vs CSPX.L: {_money(float(bm_spx.excess_gbp.iloc[-1]))} · "
+            f"vs VUKE.L: {_money(float(bm_ftse.excess_gbp.iloc[-1]))}"
+        )
+    else:
+        assert bench_key in ("SPX", "FTSE100")
+        bm = benchmark_compare(transactions=tx, valuation=val, benchmark_key=bench_key)
+        st.plotly_chart(benchmark_vs_index_chart(bm), use_container_width=True)
+        b1, b2, b3 = st.columns(3)
+        b1.metric("Latest account", _money(float(bm.actual_total_gbp.iloc[-1])))
+        b2.metric(f"Latest passive {bm.ticker}", _money(float(bm.benchmark_total_gbp.iloc[-1])))
+        b3.metric("Excess vs benchmark", _money(float(bm.excess_gbp.iloc[-1])))
+    st.caption(
+        "Method: IG cash_in/cash_out only; hypothetical CSPX.L (USD) converts via GBPUSD=X; "
+        "VUKE.L in GBP terms. ETF daily closes. "
+        "Share dealing settlements, IG dividends, fees and tax lines excluded from passive tracks."
+    )
+    tr_tab = cash_deposit_tranche_table(transactions=tx, valuation=val)
+    if not tr_tab.empty:
+        st.subheader("Each cash deposit — value today if parked in CSPX.L at that day")
+        st.caption(
+            "Formula: deposit x (latest ETF GBP price / price on deposit day). "
+            "All deposits that share the same calendar day get the same % return."
+        )
+        display = tr_tab.rename(
+            columns={
+                "deposit_utc": "When (UTC)",
+                "summary": "IG summary",
+                "deposit_gbp": "Deposited",
+                "cspx_now_gbp": "CSPX.L now",
+                "cspx_gain_gbp": "CSPX.L gain",
+                "cspx_gain_pct": "CSPX.L return",
+            }
+        )
+        st.dataframe(
+            display.style.format(
+                {
+                    "Deposited": "£{:,.2f}",
+                    "CSPX.L now": "£{:,.2f}",
+                    "CSPX.L gain": "£{:,.2f}",
+                    "CSPX.L return": "{:+.1%}",
+                },
+                na_rep="—",
+            ),
+            use_container_width=True,
+            hide_index=True,
+        )
 
 with tab_holdings:
     st.plotly_chart(holdings_treemap(val), use_container_width=True)

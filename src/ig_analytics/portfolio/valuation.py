@@ -55,7 +55,11 @@ def _build_grid(
         raise ValueError("No transactions or trades to anchor the time grid.")
     start = min(starts)
 
-    end_ts = pd.Timestamp(end, tz="UTC") if end else pd.Timestamp.now(tz="UTC")
+    if end is None:
+        end_ts = pd.Timestamp.now(tz="UTC")
+    else:
+        et = pd.Timestamp(end)
+        end_ts = et.tz_localize("UTC") if et.tzinfo is None else et.tz_convert("UTC")
     pandas_freq = {"1d": "D", "1h": "h", "1m": "min"}[freq]
     return pd.date_range(start=start.normalize(), end=end_ts, freq=pandas_freq, tz="UTC")
 

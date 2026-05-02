@@ -7,6 +7,8 @@ Available commands:
     account-chart   - render the account value HTML chart
     holdings-chart  - render the current holdings treemap
     pnl-chart       - render the lifetime FIFO P&L bar chart (with total row)
+    account-vs-cspx-chart - IG vs passive CSPX.L value over time
+    benchmark-chart      - CSPX.L + VUKE passive curves + IG comparison HTML
     cashflow-chart  - render the monthly cashflow chart
     dashboard       - launch the Streamlit dashboard
 """
@@ -23,6 +25,12 @@ from rich.console import Console
 from rich.table import Table
 
 from ig_analytics import config
+from ig_analytics.analysis.benchmark import (
+    BenchmarkCompareResult,
+    benchmark_compare_both,
+    benchmark_label_short,
+    cash_deposit_tranche_table,
+)
 from ig_analytics.analysis.metrics import (
     cashflow_summary,
     lifetime_pnl_by_ticker,
@@ -31,6 +39,8 @@ from ig_analytics.analysis.metrics import (
 )
 from ig_analytics.charts.builders import (
     account_value_chart,
+    account_value_vs_cspx_benchmark_chart,
+    benchmark_both_indices_chart,
     cashflow_chart,
     holdings_over_time_chart,
     holdings_treemap,
@@ -107,36 +117,119 @@ def summary() -> None:
         "(unpriced) = no Yahoo ticker (often rights placeholders); unrealised shown as dash.[/dim]"
     )
     life = lifetime_pnl_by_ticker(tr, val)
-    lt = Table(show_lines=False)
-    lt.add_column("ticker")
-    lt.add_column("IG name(s)")
-    lt.add_column("open", justify="right")
-    lt.add_column("realised", justify="right")
-    lt.add_column("unreal.", justify="right")
-    lt.add_column("total", justify="right")
-    lt.add_column("total %", justify="right")
 
     def _ellipsis(s: str, width: int = 44) -> str:
         s = str(s).replace("\n", " ")
         return s if len(s) <= width else s[: width - 1] + "…"
 
-    for _, row in life.iterrows():
-        tt = row["total_gbp"]
-        sty = "green" if tt >= 0 else "red"
-        pct = row["total_pct"]
-        pct_s = "" if pd.isna(pct) else f"{pct:+.1%}"
-        u_raw = row["unrealized_gbp"]
-        u_str = "—" if pd.isna(u_raw) else f"£{u_raw:,.0f}"
-        lt.add_row(
-            str(row["yahoo"]),
-            _ellipsis(row["market_names"]),
-            f"{row['open_qty']:,.0f}",
-            f"£{row['realized_gbp']:,.0f}",
-            u_str,
-            f"[{sty}]£{row['total_gbp']:,.0f}[/{sty}]",
-            pct_s,
+    if life.empty:
+        console.print("[dim](no fills in trade history)[/dim]")
+    else:
+        lt = Table(show_lines=False)
+        lt.add_column("ticker")
+        lt.add_column("IG name(s)")
+        lt.add_column("open", justify="right")
+        lt.add_column("realised", justify="right")
+        lt.add_column("unreal.", justify="right")
+        lt.add_column("total", justify="right")
+        lt.add_column("total %", justify="right")
+        for _, row in life.iterrows():
+            tt = row["total_gbp"]
+            sty = "green" if tt >= 0 else "red"
+            pct = row["total_pct"]
+            pct_s = "" if pd.isna(pct) else f"{pct:+.1%}"
+            u_raw = row["unrealized_gbp"]
+            u_str = "—" if pd.isna(u_raw) else f"£{u_raw:,.0f}"
+            lt.add_row(
+                str(row["yahoo"]),
+                _ellipsis(row["market_names"]),
+                f"{row['open_qty']:,.0f}",
+                f"£{row['realized_gbp']:,.0f}",
+                u_str,
+                f"[{sty}]£{row['total_gbp']:,.0f}[/{sty}]",
+                pct_s,
+            )
+        sum_r = float(life["realized_gbp"].sum())
+        sum_g = float(life["total_gbp"].sum())
+        u_series = life["unrealized_gbp"]
+        u_sum_s = (
+            "—"
+            if not u_series.notna().any()
+            else f"£{float(u_series.sum(skipna=True)):,.0f}"
         )
-    console.print(lt)
+        agg_sty = "green" if sum_g >= 0 else "red"
+        lt.add_section()
+        lt.add_row(
+            "[bold]TOTAL[/bold]",
+            "",
+            "",
+            f"[bold]£{sum_r:,.0f}[/bold]",
+            u_sum_s,
+            f"[bold {agg_sty}]£{sum_g:,.0f}[/bold {agg_sty}]",
+            "",
+        )
+        console.print(lt)
+
+    console.rule("[bold]Passive benchmarks (deposit/withdraw only)[/bold]")
+    console.print(
+        "[dim]Hypothetical **CSPX.L** (S&P 500 UCITS) and **VUKE.L** sleeves from transaction **cash_in** / "
+        "**cash_out**; same-day GBP closes (USD via GBPUSD=X). Trade rows excluded.[/dim]"
+    )
+    spx_bm, ftse_bm = benchmark_compare_both(transactions=tx, valuation=val)
+    ig_latest = float(spx_bm.actual_total_gbp.iloc[-1])
+    console.print(f"[dim]Your IG total (today):[/dim] [bold]£{ig_latest:,.0f}[/bold]")
+    bmt = Table()
+    bmt.add_column("Benchmark")
+    bmt.add_column("Latest passive GBP", justify="right")
+    bmt.add_column("Excess (IG - passive)", justify="right")
+
+    def _bench_row(cm: BenchmarkCompareResult) -> None:
+        pv = float(cm.benchmark_total_gbp.iloc[-1])
+        ex = float(cm.excess_gbp.iloc[-1])
+        sty = "green" if ex >= 0 else "red"
+        bmt.add_row(
+            f"{benchmark_label_short(cm.benchmark_key)} [{cm.ticker}]",
+            f"£{pv:,.0f}",
+            f"[{sty}]£{ex:,.0f}[/{sty}]",
+        )
+
+    _bench_row(spx_bm)
+    _bench_row(ftse_bm)
+    console.print(bmt)
+
+    tranches = cash_deposit_tranche_table(transactions=tx, valuation=val)
+    if not tranches.empty:
+        console.rule("[bold]Cash deposits: CSPX.L spot to latest close[/bold]")
+        console.print(
+            "[dim]Each **cash_in** GBP tranche at CSPX close that day x price today "
+            "(USD CSPX converts via GBPUSD=X). "
+            "Same % for two deposits on the same day. Funding rows only.[/dim]"
+        )
+
+        def _trunc(s: str, w: int = 32) -> str:
+            s = str(s).replace("\n", " ")
+            return s if len(s) <= w else s[: w - 1] + "…"
+
+        tt = Table(show_lines=False)
+        tt.add_column("Deposited (UTC)")
+        tt.add_column("summary")
+        tt.add_column("£ in", justify="right")
+        tt.add_column("CSPX now", justify="right")
+        tt.add_column("CSPX %", justify="right")
+        for _, z in tranches.iterrows():
+            ds = z["deposit_utc"]
+            ts_s = ds.strftime("%Y-%m-%d %H:%M") if hasattr(ds, "strftime") else str(ds)[:16]
+            sp = z["cspx_gain_pct"]
+            sp_s = "" if pd.isna(sp) else f"{sp:+.1%}"
+            sn_cspx = z["cspx_now_gbp"]
+            tt.add_row(
+                ts_s,
+                _trunc(z["summary"], 28),
+                f"£{z['deposit_gbp']:,.0f}",
+                "—" if pd.isna(sn_cspx) else f"£{sn_cspx:,.0f}",
+                sp_s,
+            )
+        console.print(tt)
 
 
 @app.command("refresh-prices")
@@ -201,7 +294,7 @@ def charts_bundle(
         help="Before writing, move existing top-level *.html here to old/<timestamp>/",
     ),
 ) -> None:
-    """Write every chart as HTML: account value, holdings (treemap), P&L, cashflow.
+    """Write every chart as HTML: account value, IG vs CSPX, holdings, P&L, benchmark, cashflow.
 
     Parses CSVs and runs valuation once, then builds all figures — faster than
     calling each *-chart command separately.
@@ -218,10 +311,14 @@ def charts_bundle(
     tx, tr, val = _load()
     written: list[Path] = []
     written.append(_save_html(account_value_chart(val, transactions=tx), out / "account_value.html"))
+    written.append(
+        _save_html(account_value_vs_cspx_benchmark_chart(val, tx), out / "account_vs_cspx.html")
+    )
     written.append(_save_html(holdings_treemap(val), out / "holdings_treemap.html"))
     if include_holdings_area:
         written.append(_save_html(holdings_over_time_chart(val), out / "holdings_stacked.html"))
     written.append(_save_html(lifetime_pnl_bar_chart(tr, val), out / "pnl.html"))
+    written.append(_save_html(benchmark_both_indices_chart(tx, val), out / "benchmark.html"))
     written.append(_save_html(cashflow_chart(tx), out / "cashflow.html"))
     console.print(f"Wrote [bold]{len(written)}[/bold] files under [bold]{out}[/bold]:")
     for p in written:
@@ -258,6 +355,28 @@ def pnl_chart(
     """Build the lifetime FIFO P&L chart (per ticker plus total roll-up row)."""
     tx, tr, val = _load()
     fig = lifetime_pnl_bar_chart(tr, val)
+    out = _save_html(fig, output)
+    console.print(f"Wrote [bold]{out.resolve()}[/bold]")
+
+
+@app.command("account-vs-cspx-chart")
+def account_vs_cspx_chart_cmd(
+    output: Path = typer.Option(Path("account_vs_cspx.html"), help="Output HTML path"),
+) -> None:
+    """Build IG total value vs passive CSPX.L (external cash-flow buy-and-hold)."""
+    tx, tr, val = _load()
+    fig = account_value_vs_cspx_benchmark_chart(val, tx)
+    out = _save_html(fig, output)
+    console.print(f"Wrote [bold]{out.resolve()}[/bold]")
+
+
+@app.command("benchmark-chart")
+def benchmark_chart(
+    output: Path = typer.Option(Path("benchmark.html"), help="Output HTML path"),
+) -> None:
+    """Build IG vs passive CSPX.L (S&P 500 UCITS) and VUKE.L (deposit/withdraw buy-and-hold)."""
+    tx, tr, val = _load()
+    fig = benchmark_both_indices_chart(tx, val)
     out = _save_html(fig, output)
     console.print(f"Wrote [bold]{out.resolve()}[/bold]")
 
